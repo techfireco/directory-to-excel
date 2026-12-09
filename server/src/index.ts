@@ -31,6 +31,12 @@ const DIST_CLIENT = path.join(PROJECT_ROOT, 'dist/client');
 
 const app = express();
 app.use(express.json({ limit: '15mb' }));
+// Cross-origin isolation lets the in-browser OCR worker use several CPU threads.
+app.use((_req, res, next) => {
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+  next();
+});
 
 const upload = multer({
   storage: multer.memoryStorage(),

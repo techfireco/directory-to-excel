@@ -4,3 +4,7 @@ dist
 *.xlsx
 .DS_Store
 server/ocr/vision-ocr
+client/public/models
+client/src/localOcr/__fixtures__
+.claude
+.playwright-mcp

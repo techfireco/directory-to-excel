@@ -24,7 +24,11 @@ import { PageImageViewer } from './components/PageImageViewer';
 import { ResultsTable } from './components/ResultsTable';
 import { RowZoomStrip } from './components/RowZoomStrip';
 import { UploadQueue } from './components/UploadQueue';
+import { downloadWorkbookOnDevice, extractPageOnDevice } from './localOcr/client';
 import { EditableColumnKey, rowNeedsReview, UploadedImageItem } from './types';
+
+/** 'browser' runs OCR in this tab; the others call the server. */
+type EngineChoice = ExtractionEngine | 'browser';
 
 const ACCEPTED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const ACCEPTED_EXT = /\.(jpe?g|png|webp)$/i;
@@ -46,6 +50,28 @@ function removeAutoFieldNote(note: string, field: UnclearFieldKey): string {
     .join('; ');
 }
 
+async function extractOnServer(
+  item: UploadedImageItem,
+  engine: ExtractionEngine
+): Promise<ExtractedPageResult> {
+  const formData = new FormData();
+  formData.append('image', item.file);
+  formData.append('imageId', item.id);
+  formData.append('imageName', item.name);
+  formData.append('engine', engine);
+
+  const res = await fetch('/api/extract', { method: 'POST', body: formData });
+  const body = (await res.json().catch(() => null)) as
+    | (ExtractedPageResult & { error?: string })
+    | { error?: string }
+    | null;
+
+  if (!res.ok || !body || !('entries' in body)) {
+    throw new Error(body?.error || `Extraction failed with status ${res.status}.`);
+  }
+  return body as ExtractedPageResult;
+}
+
 export default function App() {
   const [images, setImages] = useState<UploadedImageItem[]>([]);
   const [activeImageId, setActiveImageId] = useState<string | null>(null);
@@ -58,7 +84,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
 
   const [capabilities, setCapabilities] = useState<EngineCapabilities | null>(null);
-  const [selectedEngine, setSelectedEngine] = useState<ExtractionEngine>('auto');
+  const [selectedEngine, setSelectedEngine] = useState<EngineChoice>('browser');
   const [showSetupModal, setShowSetupModal] = useState(false);
 
   const [isExtracting, setIsExtracting] = useState(false);
@@ -75,7 +101,6 @@ export default function App() {
       .then((data) => {
         if (data?.capabilities) {
           setCapabilities(data.capabilities);
-          setSelectedEngine(data.capabilities.defaultEngine || 'auto');
         }
       })
       .catch(() => undefined);
@@ -149,27 +174,18 @@ export default function App() {
       setActiveImageId(item.id);
 
       try {
-        const formData = new FormData();
-        formData.append('image', item.file);
-        formData.append('imageId', item.id);
-        formData.append('imageName', item.name);
-        formData.append('engine', selectedEngine);
-
-        const res = await fetch('/api/extract', {
-          method: 'POST',
-          body: formData,
-        });
-
-        const body = (await res.json().catch(() => null)) as
-          | (ExtractedPageResult & { error?: string })
-          | { error?: string }
-          | null;
-
-        if (!res.ok || !body || !('entries' in body)) {
-          throw new Error(body?.error || `Extraction failed with status ${res.status}.`);
-        }
-
-        const extracted = body as ExtractedPageResult;
+        const extracted =
+          selectedEngine === 'browser'
+            ? await extractPageOnDevice(item.file, item.id, item.name, (message, fraction) =>
+                setImages((prev) =>
+                  prev.map((img) =>
+                    img.id === item.id
+                      ? { ...img, progressText: `${message} (${Math.round(fraction * 100)}%)` }
+                      : img
+                  )
+                )
+              )
+            : await extractOnServer(item, selectedEngine);
 
         setImages((prev) =>
           prev.map((img) =>
@@ -394,26 +410,7 @@ export default function App() {
         ? `directory-${firstPageId}`
         : 'directory-entries';
 
-      const res = await fetch('/api/export/prepare', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rows: exportRows, filename }),
-      });
-
-      const body = (await res.json().catch(() => null)) as
-        | { downloadUrl?: string; filename?: string; error?: string }
-        | null;
-
-      if (!res.ok || !body?.downloadUrl) {
-        throw new Error(body?.error || 'Failed to generate Excel workbook.');
-      }
-
-      const a = document.createElement('a');
-      a.href = body.downloadUrl;
-      a.download = body.filename || 'directory-entries.xlsx';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
+      await downloadWorkbookOnDevice(exportRows, filename);
     } catch (err) {
       setExportError(err instanceof Error ? err.message : 'Excel export failed.');
     } finally {
@@ -498,10 +495,13 @@ export default function App() {
             <select
               id="engine-select"
               value={selectedEngine}
-              onChange={(e) => setSelectedEngine(e.target.value as ExtractionEngine)}
+              onChange={(e) => setSelectedEngine(e.target.value as EngineChoice)}
               disabled={isExtracting}
               className="bg-transparent font-medium text-stone-100 outline-none"
             >
+              <option value="browser" className="bg-stone-900">
+                Browser OCR (on-device, private)
+              </option>
               <option value="auto" className="bg-stone-900">
                 Auto ({capabilities?.defaultEngine === 'gemini'
                   ? 'Gemini Vision'
