@@ -109,7 +109,8 @@ export interface ParsedPhoneResult {
  */
 export function parsePhoneToken(
   raw: string,
-  confidence = 1.0
+  confidence = 1.0,
+  minConfidence = 0.72
 ): ParsedPhoneResult {
   const trimmed = raw
     .replace(/^[.·•…‧․„,*_¡«»\s]+/, '')
@@ -125,7 +126,7 @@ export function parsePhoneToken(
   if (stuckMatch) {
     const digitsOnly = stuckMatch[1].replace(/[\s\-]/g, '');
     const rest = cleanDirectoryText(stuckMatch[2]);
-    if (isValidDigitLength(digitsOnly) && confidence >= 0.72) {
+    if (isValidDigitLength(digitsOnly) && confidence >= minConfidence) {
       return { phone: digitsOnly, unclear: false, remainderText: rest };
     }
     return { phone: '', unclear: true, remainderText: rest };
@@ -136,7 +137,7 @@ export function parsePhoneToken(
     const digitsOnly = trimmed.replace(/[^\d]/g, '');
     // Preserve leading '+' only if international; standard numbers keep leading zeroes intact
     const normalized = trimmed.startsWith('+') ? `+${digitsOnly}` : digitsOnly;
-    if (isValidDigitLength(digitsOnly) && confidence >= 0.72) {
+    if (isValidDigitLength(digitsOnly) && confidence >= minConfidence) {
       return { phone: normalized, unclear: false, remainderText: '' };
     }
     // Has digits, but too short/long or low confidence -> do not guess!
@@ -197,7 +198,8 @@ export function buildReviewNote(
  */
 export function validateDirectoryEntry(
   raw: Partial<DirectoryEntry> & { imageId: string; imageName: string; id: string },
-  pageIdentifier: string | null
+  pageIdentifier: string | null,
+  minPhoneConfidence = 0.72
 ): DirectoryEntry {
   const unclearSet = new Set<UnclearFieldKey>(raw.unclearFields ?? []);
   const extraNotes: string[] = [];
@@ -211,7 +213,7 @@ export function validateDirectoryEntry(
 
   let phone1 = '';
   if (p1Raw) {
-    const parsed1 = parsePhoneToken(p1Raw, raw.confidence ?? 1.0);
+    const parsed1 = parsePhoneToken(p1Raw, raw.confidence ?? 1.0, minPhoneConfidence);
     phone1 = parsed1.phone;
     if (parsed1.unclear) unclearSet.add('phone1');
     if (parsed1.remainderText && !routeArea) {
@@ -221,7 +223,7 @@ export function validateDirectoryEntry(
 
   let phone2 = '';
   if (p2Raw) {
-    const parsed2 = parsePhoneToken(p2Raw, raw.confidence ?? 1.0);
+    const parsed2 = parsePhoneToken(p2Raw, raw.confidence ?? 1.0, minPhoneConfidence);
     phone2 = parsed2.phone;
     if (parsed2.unclear) unclearSet.add('phone2');
     if (parsed2.remainderText) {

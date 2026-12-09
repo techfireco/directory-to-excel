@@ -299,8 +299,8 @@ export async function runTesseractOcr(imagePath: string): Promise<{
     const origW = meta.width ?? 1000;
     const origH = meta.height ?? 1400;
 
-    const targetW = 2400;
-    const scale = Math.max(1, Math.min(3.2, targetW / origW));
+    const targetW = 3000;
+    const scale = Math.max(1, Math.min(4.0, targetW / origW));
     const scaledW = Math.round(origW * scale);
     const scaledH = Math.round(origH * scale);
 
@@ -381,6 +381,8 @@ export async function runTesseractOcr(imagePath: string): Promise<{
       ocr: {
         width: origW,
         height: origH,
+        phoneConfidenceThreshold: 0.35,
+        textConfidenceThreshold: 0.55,
         observations,
         crops: {},
       },

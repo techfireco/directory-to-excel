@@ -25,6 +25,8 @@ export interface OcrResponse {
   width: number;
   height: number;
   skewDeg?: number;
+  phoneConfidenceThreshold?: number;
+  textConfidenceThreshold?: number;
   observations: OcrObservation[];
   crops?: Record<string, OcrObservation[]>;
 }
@@ -276,6 +278,10 @@ function isLikelyFooterRow(row: RowCluster, idx: number, totalRows: number): boo
   const fullText = cleanDirectoryText(row.tokens.map((t) => t.text).join(' '));
   if (!fullText) return true;
 
+  // Drop horizontal divider/noise lines (e.g. "ee ——-—-—-") near page edges
+  const alnum = fullText.replace(/[^A-Za-z0-9]/g, '');
+  if (alnum.length <= 4 && (row.yMid > 0.90 || row.yMid < 0.08)) return true;
+
   const isNearBottom = row.yMid > 0.88 || idx >= totalRows - 2;
   if (!isNearBottom) return false;
 
@@ -499,6 +505,9 @@ export async function parseDirectoryOcr(
   const layout = inferColumnLayout(dataRows);
   const prelimRows = dataRows.map((r) => assignRowColumns(r, layout));
 
+  const minPhoneConf = ocr.phoneConfidenceThreshold ?? 0.72;
+  const minTextConf = ocr.textConfidenceThreshold ?? 0.80;
+
   // Build targeted Pass-2 crops for clipped route prefixes, unclear phones, or noisy office cells
   if (runCrops && prelimRows.length > 0) {
     const cropSpecs: CropSpec[] = [];
@@ -540,9 +549,9 @@ export async function parseDirectoryOcr(
         });
       }
 
-      // 2) Phone 1 re-crop if Pass 1 produced truncated/unclear phone (e.g. dot-clipped first digit)
+      // 2) Phone 1 re-crop if Pass 1 produced truncated/unclear phone OR missing phone1
       if (pr.phone1Token) {
-        const p1Check = parsePhoneToken(pr.phone1Token.text, pr.phone1Token.confidence);
+        const p1Check = parsePhoneToken(pr.phone1Token.text, pr.phone1Token.confidence, minPhoneConf);
         if (p1Check.unclear) {
           const px = Math.max(0.01, layout.phone1LeftBound - 0.005);
           const pw = Math.min(0.22, (layout.hasPhone2Column ? layout.phoneSplitX : layout.phone2RightBound) - px);
@@ -550,16 +559,26 @@ export async function parseDirectoryOcr(
             cropSpecs.push({ id: `phone1-${idx}`, x: px, y: safeTop, w: pw, h });
           }
         }
+      } else if (layout.phone1LeftBound > 0) {
+        const px = Math.max(0.01, layout.phone1LeftBound - 0.005);
+        const pw = Math.min(0.22, (layout.hasPhone2Column ? layout.phoneSplitX : layout.phone2RightBound) - px);
+        if (pw > 0.04) {
+          cropSpecs.push({ id: `phone1-${idx}`, x: px, y: safeTop, w: pw, h });
+        }
       }
 
-      // 3) Phone 2 re-crop if Pass 1 produced truncated/unclear phone2
+      // 3) Phone 2 re-crop if Pass 1 produced truncated/unclear phone2 OR missing on a 2-phone layout
       if (pr.phone2Token) {
-        const p2Check = parsePhoneToken(pr.phone2Token.text, pr.phone2Token.confidence);
+        const p2Check = parsePhoneToken(pr.phone2Token.text, pr.phone2Token.confidence, minPhoneConf);
         if (p2Check.unclear) {
           const px = Math.max(0.01, pr.phone2Token.x - 0.02);
           const pw = Math.min(0.22, pr.phone2Token.w + 0.04);
           cropSpecs.push({ id: `phone2-${idx}`, x: px, y: safeTop, w: pw, h });
         }
+      } else if (layout.hasPhone2Column) {
+        const px = Math.max(0.01, layout.phoneSplitX + 0.004);
+        const pw = Math.max(0.06, Math.min(0.20, layout.phone2RightBound - px + 0.01));
+        cropSpecs.push({ id: `phone2-${idx}`, x: px, y: safeTop, w: pw, h });
       }
 
       // 4) Office crop if office location missing or starts with dot-leader debris
@@ -600,14 +619,25 @@ export async function parseDirectoryOcr(
           if (p1Obs && p1Obs.length > 0) {
             const p1Tokens = p1Obs.flatMap((o, k) => splitObservation(o, 1000 + k)).filter((t) => t.isPhone);
             for (const cand of p1Tokens) {
-              const parsed = parsePhoneToken(cand.text, cand.confidence);
-              if (parsed.phone && !parsed.unclear && pr.phone1Token) {
-                pr.phone1Token = {
-                  ...pr.phone1Token,
-                  text: parsed.phone,
-                  rawText: cand.rawText,
-                  confidence: cand.confidence,
-                };
+              const parsed = parsePhoneToken(cand.text, cand.confidence, minPhoneConf);
+              if (parsed.phone && !parsed.unclear) {
+                pr.phone1Token = pr.phone1Token
+                  ? {
+                      ...pr.phone1Token,
+                      text: parsed.phone,
+                      rawText: cand.rawText,
+                      confidence: cand.confidence,
+                    }
+                  : {
+                      ...cand,
+                      text: parsed.phone,
+                      x: layout.phone1LeftBound + 0.01,
+                      y: pr.row.yTop,
+                      w: 0.1,
+                      h: pr.row.yBot - pr.row.yTop,
+                      xMid: layout.phone1LeftBound + 0.06,
+                      yMid: pr.row.yMid,
+                    };
                 break;
               }
             }
@@ -617,14 +647,25 @@ export async function parseDirectoryOcr(
           if (p2Obs && p2Obs.length > 0) {
             const p2Tokens = p2Obs.flatMap((o, k) => splitObservation(o, 2000 + k)).filter((t) => t.isPhone);
             for (const cand of p2Tokens) {
-              const parsed = parsePhoneToken(cand.text, cand.confidence);
-              if (parsed.phone && !parsed.unclear && pr.phone2Token) {
-                pr.phone2Token = {
-                  ...pr.phone2Token,
-                  text: parsed.phone,
-                  rawText: cand.rawText,
-                  confidence: cand.confidence,
-                };
+              const parsed = parsePhoneToken(cand.text, cand.confidence, minPhoneConf);
+              if (parsed.phone && !parsed.unclear) {
+                pr.phone2Token = pr.phone2Token
+                  ? {
+                      ...pr.phone2Token,
+                      text: parsed.phone,
+                      rawText: cand.rawText,
+                      confidence: cand.confidence,
+                    }
+                  : {
+                      ...cand,
+                      text: parsed.phone,
+                      x: layout.phoneSplitX + 0.015,
+                      y: pr.row.yTop,
+                      w: 0.1,
+                      h: pr.row.yBot - pr.row.yTop,
+                      xMid: layout.phoneSplitX + 0.065,
+                      yMid: pr.row.yMid,
+                    };
                 break;
               }
             }
@@ -691,7 +732,7 @@ export async function parseDirectoryOcr(
       const hasRawSuspicion = tokens.some((t) => hasSuspiciousText(t.rawText));
       const hasDoubleU = /\b[A-Z]*UU[A-Z]*\b/.test(cleaned);
       if (
-        tokens.some((t) => t.confidence < 0.8) ||
+        tokens.some((t) => t.confidence < minTextConf) ||
         hasSuspiciousText(cleaned) ||
         hasRawSuspicion ||
         hasDoubleU
@@ -710,7 +751,7 @@ export async function parseDirectoryOcr(
 
     let phone1Str = '';
     if (pr.phone1Token) {
-      const p1 = parsePhoneToken(pr.phone1Token.text, pr.phone1Token.confidence);
+      const p1 = parsePhoneToken(pr.phone1Token.text, pr.phone1Token.confidence, minPhoneConf);
       phone1Str = p1.phone;
       if (p1.unclear) unclearFields.push('phone1');
     }
@@ -718,7 +759,7 @@ export async function parseDirectoryOcr(
     let phone2Str = '';
     let extraRouteFromPhone2 = '';
     if (pr.phone2Token) {
-      const p2 = parsePhoneToken(pr.phone2Token.text, pr.phone2Token.confidence);
+      const p2 = parsePhoneToken(pr.phone2Token.text, pr.phone2Token.confidence, minPhoneConf);
       phone2Str = p2.phone;
       if (p2.unclear) unclearFields.push('phone2');
       if (p2.remainderText) extraRouteFromPhone2 = p2.remainderText;
@@ -776,7 +817,8 @@ export async function parseDirectoryOcr(
         },
         confidence: minConfidence,
       },
-      pageIdentifier
+      pageIdentifier,
+      minPhoneConf
     );
   });
 
