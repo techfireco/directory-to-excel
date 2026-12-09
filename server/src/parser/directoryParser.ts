@@ -279,6 +279,13 @@ function isDividerNoiseRow(row: RowCluster): boolean {
   const alnum = cleaned.replace(/[^A-Za-z0-9]/g, '');
   if (!cleaned || alnum.length <= 2) return true;
   if (/[—_$]{2,}/.test(rawJoined) && alnum.length <= 4) return true;
+  if (
+    (row.yMid > 0.9 || row.yMid < 0.08) &&
+    !isPageIdentifierText(cleaned) &&
+    !/[A-Za-z]{4,}/.test(cleaned)
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -461,10 +468,13 @@ function unionBox(tokens: Token[]): NormalizedBox | undefined {
 
 function hasSuspiciousText(text: string): boolean {
   if (!text) return false;
-  // Unexpected non-ASCII letters, stray brackets, or lowercase prefix glued to ALL-CAPS (e.g. "iSARKHEJ")
+  // Unexpected non-ASCII letters, stray brackets/symbols, or lowercase prefix glued to ALL-CAPS
   if (/[^\x20-\x7E]/.test(text)) return true;
-  if (/[|\\~^`{}[\]¡«»]/.test(text)) return true;
+  if (/[|\\~^`{}[\]¡«»!@#$%*]/.test(text)) return true;
   if (/^[a-z](?=[A-Z]{3,})/.test(text)) return true;
+  const openCount = (text.match(/\(/g) ?? []).length;
+  const closeCount = (text.match(/\)/g) ?? []).length;
+  if (openCount !== closeCount) return true;
   return false;
 }
 
@@ -740,6 +750,12 @@ export async function parseDirectoryOcr(
     }
   }
 
+  const upperRowCount = prelimRows.filter((r) => {
+    const t = r.companyTokens.map((x) => x.text).join(' ').replace(/[^A-Za-z]/g, '');
+    return t.length >= 4 && t === t.toUpperCase();
+  }).length;
+  const isMostlyAllCapsPage = prelimRows.length > 0 && upperRowCount / prelimRows.length >= 0.65;
+
   const entries: DirectoryEntry[] = prelimRows.map((pr, idx) => {
     const companyRaw = pr.companyTokens.map((t) => t.text).join(' ');
     const officeRaw = pr.officeTokens.map((t) => t.text).join(' ');
@@ -749,11 +765,15 @@ export async function parseDirectoryOcr(
     const checkField = (tokens: Token[], field: UnclearFieldKey, cleaned: string) => {
       const hasRawSuspicion = tokens.some((t) => hasSuspiciousText(t.rawText));
       const hasDoubleU = /\b[A-Z]*UU[A-Z]*\b/.test(cleaned);
+      const isCleanUppercase = /^[A-Z0-9\s.,&()/+-]{2,}$/.test(cleaned);
+      const hasUnexpectedLower = isMostlyAllCapsPage && /[a-z]/.test(cleaned);
+      const isVeryLowConfNonClean = tokens.some((t) => t.confidence < minTextConf) && !isCleanUppercase;
       if (
-        tokens.some((t) => t.confidence < minTextConf) ||
+        isVeryLowConfNonClean ||
         hasSuspiciousText(cleaned) ||
         hasRawSuspicion ||
-        hasDoubleU
+        hasDoubleU ||
+        hasUnexpectedLower
       ) {
         unclearFields.push(field);
       }
