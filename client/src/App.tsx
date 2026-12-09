@@ -507,11 +507,11 @@ export default function App() {
                   ? 'Gemini Vision'
                   : capabilities?.defaultEngine === 'openai'
                     ? 'OpenAI Vision'
-                    : 'Local Vision OCR'})
+                    : 'Local Layout OCR'})
               </option>
               {capabilities?.localAvailable !== false && (
                 <option value="local" className="bg-stone-900">
-                  Local Vision OCR (On-device)
+                  Local Layout OCR (On-device)
                 </option>
               )}
               {capabilities?.geminiConfigured && (

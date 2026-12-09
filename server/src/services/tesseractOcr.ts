@@ -317,18 +317,17 @@ export async function runTesseractOcr(imagePath: string): Promise<{
     const origW = meta.width ?? 1000;
     const origH = meta.height ?? 1400;
 
-    const targetW = 2400;
-    const scale = Math.max(1, Math.min(3.2, targetW / origW));
+    const targetW = 2600;
+    const scale = Math.max(1, Math.min(3.6, targetW / origW));
     const scaledW = Math.round(origW * scale);
     const scaledH = Math.round(origH * scale);
 
-    // Upscale, normalize contrast, and extract raw grayscale buffer
+    // Upscale and gently normalize contrast without harsh sharpening halos on italic small-caps
     const { data: grayBuf, info } = await sharp(imagePath)
       .rotate()
       .resize(scaledW, scaledH, { kernel: 'lanczos3' })
       .grayscale()
       .normalise()
-      .linear(1.25, -20)
       .raw()
       .toBuffer({ resolveWithObject: true });
 
@@ -337,13 +336,22 @@ export async function runTesseractOcr(imagePath: string): Promise<{
     await sharp(cleanedBuf, {
       raw: { width: info.width, height: info.height, channels: 1 },
     })
-      .sharpen({ sigma: 0.8 })
       .png()
       .toFile(processedPath);
 
     const { stdout: tsvOut } = await execFileAsync(
       'tesseract',
-      [processedPath, 'stdout', '--psm', '11', '-l', 'eng', 'tsv'],
+      [
+        processedPath,
+        'stdout',
+        '--psm',
+        '11',
+        '-l',
+        'eng',
+        '-c',
+        'tessedit_char_blacklist=[]{}|~@#$^_',
+        'tsv',
+      ],
       { maxBuffer: 25 * 1024 * 1024, timeout: 60_000 }
     );
 
@@ -439,7 +447,7 @@ export async function runTesseractOcr(imagePath: string): Promise<{
         width: origW,
         height: origH,
         phoneConfidenceThreshold: 0.2,
-        textConfidenceThreshold: 0.35,
+        textConfidenceThreshold: 0.15,
         observations,
         crops: {},
       },
