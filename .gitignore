@@ -4,3 +4,10 @@ dist/
 server/ocr/vision-ocr
 *.xlsx
 .DS_Store
+
+# Browser OCR assets (fetched by npm run setup:ocr)
+client/public/models/
+.playwright-mcp/
+
+# Sample directory pages and transcriptions stay local (third-party print, business phone numbers)
+client/src/localOcr/__fixtures__/

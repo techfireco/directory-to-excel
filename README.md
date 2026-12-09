@@ -20,6 +20,26 @@ A full-stack web application that extracts structured company entries from photo
 - **Genuine Excel (`.xlsx`) Export**:
   - Exports all reviewed rows with frozen header row, AutoFilter, readable column widths, and strict text formatting (`@`) on Phone 1 and Phone 2 so leading zeroes are preserved.
 
+## Browser OCR (on-device, default engine)
+
+The default engine runs entirely in the browser tab: the page image never leaves the device, and any modern browser works (no macOS, no API key).
+
+How it reads a page, line by line:
+
+1. **Colour cleanup**: a levels cut on RGB brightness keeps printed ink and drops the light pink watermark.
+2. **Geometry first**: red rules split off the header and footer (page id such as `AHD - 40`); a horizontal ink profile gives one band per printed line; dotted leaders are found by their steady rhythm (same size, same baseline, even pitch) and become field separators; the Phone 1 | Phone 2 gutter is the empty mid-page column with dense columns on both sides.
+3. **Field-by-field recognition**: each field crop goes through official PaddleOCR recognition models (`PP-OCRv6_small_rec`, cross-checked by `en_PP-OCRv5_mobile_rec`) with ONNX Runtime Web in a Web Worker. Phones decode with digits only; text decodes with the directory's character set.
+4. **Honest review flags**: a phone that is not exactly 10 digits is left blank and flagged. Where the two models disagree, the field is flagged and the review note shows the other reading.
+
+Measured on a sample page (51 rows; sample pages are kept out of this public repo, put your own in `client/src/localOcr/__fixtures__/`): phones 100/102, names 48/51, routes 42/51, office locations 19/51 (tiny italic print). 38 of the 46 wrong cells are flagged for review. About 12 s per page in Chrome with multi-threading, about 35 s without it.
+
+```bash
+npm run setup:ocr   # downloads the models (~29 MB) into client/public/models
+npm run eval:ocr    # scores the engine against the hand transcription
+```
+
+Multi-threading needs cross-origin isolation. The Express server and the Vite dev server send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. If a proxy in front of the app strips them, OCR still works, just single-threaded.
+
 ## Prerequisites & Setup
 
 - **Node.js** 20+ and **npm**
@@ -76,6 +96,8 @@ npm run dev
 Runs the Express API on `http://localhost:3001` and the Vite dev server on `http://localhost:5173` (proxying `/api/*`).
 
 ## Docker / Coolify Deployment
+
+The build downloads the browser OCR models from huggingface.co/PaddlePaddle, so the build step needs internet access.
 
 This repository includes a production [Dockerfile](Dockerfile) configured for Linux containers (such as Coolify):
 

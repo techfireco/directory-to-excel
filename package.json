@@ -6,13 +6,15 @@
   "scripts": {
     "build:ocr": "node -e \"if (process.platform === 'darwin') { require('node:child_process').execSync('swiftc -O server/ocr/vision-ocr.swift -o server/ocr/vision-ocr', { stdio: 'inherit' }); } else { console.log('Skipping macOS Vision binary compilation on ' + process.platform); }\"",
     "dev:server": "tsx watch server/src/index.ts",
-    "dev:client": "vite",
+    "dev:client": "npm run setup:ocr && vite",
     "dev": "npx concurrently -k -n server,client -c cyan,green \"npm run dev:server\" \"npm run dev:client\"",
-    "build:client": "vite build",
+    "build:client": "npm run setup:ocr && vite build",
     "build:server": "tsc -p tsconfig.server.json",
     "build": "npm run build:ocr && npm run build:client && npm run build:server",
     "start": "NODE_ENV=production node dist/server/src/index.js",
-    "test": "tsx --test server/tests/*.test.ts"
+    "test": "tsx --test server/tests/*.test.ts client/src/localOcr/*.test.ts",
+    "setup:ocr": "node scripts/setup-ocr-assets.mjs",
+    "eval:ocr": "tsx scripts/eval-local-ocr.ts v6-small+en-v5"
   },
   "dependencies": {
     "dotenv": "^16.4.7",
@@ -20,6 +22,7 @@
     "express": "^4.21.2",
     "lucide-react": "^0.475.0",
     "multer": "^1.4.5-lts.2",
+    "onnxruntime-web": "^1.31.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "sharp": "^0.35.6"
@@ -33,6 +36,7 @@
     "@types/react-dom": "^19.0.3",
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
+    "onnxruntime-node": "^1.31.1",
     "tailwindcss": "^4.0.9",
     "tsx": "^4.19.3",
     "typescript": "^5.7.3",
