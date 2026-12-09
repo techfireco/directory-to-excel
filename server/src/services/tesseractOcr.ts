@@ -20,6 +20,18 @@ interface TsvWord {
   text: string;
 }
 
+interface Component {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  w: number;
+  h: number;
+  cx: number;
+  cy: number;
+  pixels: number[];
+}
+
 let cachedTesseractAvail: boolean | null = null;
 
 export function isTesseractAvailable(): boolean {
@@ -31,6 +43,167 @@ export function isTesseractAvailable(): boolean {
     cachedTesseractAvail = false;
   }
   return cachedTesseractAvail;
+}
+
+/**
+ * Suppresses horizontal dotted/dashed leader runs in a grayscale image buffer
+ * without removing real characters, punctuation periods, commas, or hyphens.
+ */
+export function suppressDotLeadersInGrayscale(
+  gray: Uint8Array,
+  width: number,
+  height: number
+): Uint8Array {
+  const out = new Uint8Array(gray);
+  const visited = new Uint8Array(width * height);
+  const inkThreshold = 190;
+
+  const components: Component[] = [];
+  const queue = new Int32Array(width * height);
+
+  // 8-neighbor connected components on dark pixels
+  const dx = [-1, 0, 1, -1, 1, -1, 0, 1];
+  const dy = [-1, -1, -1, 0, 0, 1, 1, 1];
+
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * width;
+    for (let x = 0; x < width; x++) {
+      const idx = rowOff + x;
+      if (visited[idx] || gray[idx] >= inkThreshold) continue;
+
+      let qHead = 0;
+      let qTail = 0;
+      queue[qTail++] = idx;
+      visited[idx] = 1;
+
+      let minX = x;
+      let maxX = x;
+      let minY = y;
+      let maxY = y;
+      const pixels: number[] = [];
+
+      while (qHead < qTail) {
+        const cur = queue[qHead++];
+        pixels.push(cur);
+        const cx = cur % width;
+        const cy = (cur - cx) / width;
+
+        if (cx < minX) minX = cx;
+        if (cx > maxX) maxX = cx;
+        if (cy < minY) minY = cy;
+        if (cy > maxY) maxY = cy;
+
+        // Abort tracking giant borders/margins (> 25% of page width/height)
+        if (pixels.length > 50000) continue;
+
+        for (let k = 0; k < 8; k++) {
+          const nx = cx + dx[k];
+          const ny = cy + dy[k];
+          if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+          const nIdx = ny * width + nx;
+          if (!visited[nIdx] && gray[nIdx] < inkThreshold) {
+            visited[nIdx] = 1;
+            queue[qTail++] = nIdx;
+          }
+        }
+      }
+
+      const w = maxX - minX + 1;
+      const h = maxY - minY + 1;
+      // Ignore full-page borders/lines
+      if (w > width * 0.4 || h > height * 0.1) continue;
+
+      components.push({
+        minX,
+        minY,
+        maxX,
+        maxY,
+        w,
+        h,
+        cx: (minX + maxX) / 2,
+        cy: (minY + maxY) / 2,
+        pixels,
+      });
+    }
+  }
+
+  // Estimate typical printed character height from non-dot glyph components
+  const glyphHeights = components
+    .filter((c) => c.h >= Math.max(10, height * 0.005) && c.h <= height * 0.04 && c.w >= 4)
+    .map((c) => c.h)
+    .sort((a, b) => a - b);
+
+  const medCharH =
+    glyphHeights.length > 0 ? glyphHeights[Math.floor(glyphHeights.length / 2)] : Math.round(height * 0.012);
+
+  // Small dot-leader blobs (or 2-3 horizontally merged dots) are much shorter than letters/digits
+  const maxDotH = Math.max(5, medCharH * 0.36);
+  const maxDotW = Math.max(12, medCharH * 2.8);
+  const dotCandidates = components
+    .filter((c) => c.h <= maxDotH && c.w <= maxDotW && c.pixels.length <= maxDotH * maxDotW)
+    .sort((a, b) => a.cy - b.cy || a.cx - b.cx);
+
+  // Cluster dots into horizontal chains on the same baseline
+  const yTol = Math.max(4, medCharH * 0.30);
+  const maxGapX = Math.max(18, medCharH * 2.4);
+
+  // Group roughly by horizontal scanband first
+  const used = new Uint8Array(dotCandidates.length);
+  for (let i = 0; i < dotCandidates.length; i++) {
+    if (used[i]) continue;
+    const seed = dotCandidates[i];
+    const band = [i];
+    for (let j = i + 1; j < dotCandidates.length; j++) {
+      if (used[j]) continue;
+      if (Math.abs(dotCandidates[j].cy - seed.cy) <= yTol) {
+        band.push(j);
+      } else if (dotCandidates[j].cy - seed.cy > yTol * 2) {
+        break;
+      }
+    }
+
+    band.sort((a, b) => dotCandidates[a].minX - dotCandidates[b].minX);
+
+    // Split band into contiguous horizontal runs
+    let run: number[] = [];
+    const flushRun = () => {
+      if (run.length >= 3) {
+        for (const compIdx of run) {
+          used[compIdx] = 1;
+          const comp = dotCandidates[compIdx];
+          const x0 = Math.max(0, comp.minX - 2);
+          const x1 = Math.min(width - 1, comp.maxX + 2);
+          const y0 = Math.max(0, comp.minY - 2);
+          const y1 = Math.min(height - 1, comp.maxY + 2);
+          for (let yy = y0; yy <= y1; yy++) {
+            const off = yy * width;
+            for (let xx = x0; xx <= x1; xx++) {
+              out[off + xx] = 255;
+            }
+          }
+        }
+      }
+      run = [];
+    };
+
+    for (const compIdx of band) {
+      if (run.length === 0) {
+        run.push(compIdx);
+        continue;
+      }
+      const prev = dotCandidates[run[run.length - 1]];
+      const cur = dotCandidates[compIdx];
+      if (cur.minX - prev.maxX <= maxGapX) {
+        run.push(compIdx);
+      } else {
+        flushRun();
+        run.push(compIdx);
+      }
+    }
+    flushRun();
+  }
+
+  return out;
 }
 
 function parseTsvToObservations(tsv: string, imgW: number, imgH: number): OcrObservation[] {
@@ -66,7 +239,6 @@ function parseTsvToObservations(tsv: string, imgW: number, imgH: number): OcrObs
     });
   }
 
-  // Group adjacent words in the same Tesseract line unless separated by a column gap
   const observations: OcrObservation[] = [];
   let current: TsvWord[] = [];
 
@@ -93,7 +265,7 @@ function parseTsvToObservations(tsv: string, imgW: number, imgH: number): OcrObs
       const sameLine =
         prev.block === w.block && prev.par === w.par && prev.line === w.line;
       const gap = w.x - (prev.x + prev.w);
-      if (sameLine && gap >= -0.01 && gap <= 0.022) {
+      if (sameLine && gap >= -0.01 && gap <= 0.018) {
         current.push(w);
         continue;
       }
@@ -132,12 +304,22 @@ export async function runTesseractOcr(imagePath: string): Promise<{
     const scaledW = Math.round(origW * scale);
     const scaledH = Math.round(origH * scale);
 
-    const processedPath = path.join(tmpDir, 'processed.png');
-    await sharp(imagePath)
+    // Upscale, normalize contrast, and extract raw grayscale buffer
+    const { data: grayBuf, info } = await sharp(imagePath)
       .rotate()
       .resize(scaledW, scaledH, { kernel: 'lanczos3' })
       .grayscale()
-      .sharpen({ sigma: 1.0 })
+      .normalise()
+      .linear(1.25, -20)
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+
+    const cleanedBuf = suppressDotLeadersInGrayscale(grayBuf, info.width, info.height);
+    const processedPath = path.join(tmpDir, 'processed.png');
+    await sharp(cleanedBuf, {
+      raw: { width: info.width, height: info.height, channels: 1 },
+    })
+      .sharpen({ sigma: 0.8 })
       .png()
       .toFile(processedPath);
 
@@ -147,36 +329,50 @@ export async function runTesseractOcr(imagePath: string): Promise<{
       { maxBuffer: 25 * 1024 * 1024, timeout: 60_000 }
     );
 
-    const observations = parseTsvToObservations(tsvOut, scaledW, scaledH);
+    const observations = parseTsvToObservations(tsvOut, info.width, info.height);
 
     const runCrops = async (crops: CropSpec[]): Promise<Record<string, OcrObservation[]>> => {
       if (crops.length === 0) return {};
       const out: Record<string, OcrObservation[]> = {};
       for (const spec of crops) {
-        const left = Math.max(0, Math.min(scaledW - 4, Math.floor(spec.x * scaledW)));
-        const top = Math.max(0, Math.min(scaledH - 4, Math.floor(spec.y * scaledH)));
-        const width = Math.max(4, Math.min(scaledW - left, Math.ceil(spec.w * scaledW)));
-        const height = Math.max(4, Math.min(scaledH - top, Math.ceil(spec.h * scaledH)));
+        const left = Math.max(0, Math.min(info.width - 4, Math.floor(spec.x * info.width)));
+        const top = Math.max(0, Math.min(info.height - 4, Math.floor(spec.y * info.height)));
+        const width = Math.max(4, Math.min(info.width - left, Math.ceil(spec.w * info.width)));
+        const height = Math.max(4, Math.min(info.height - top, Math.ceil(spec.h * info.height)));
         const cropPath = path.join(tmpDir, `crop-${spec.id.replace(/[^a-zA-Z0-9_-]/g, '_')}.png`);
 
         await sharp(processedPath)
           .extract({ left, top, width, height })
           .extend({
-            top: 16,
-            bottom: 16,
-            left: 16,
-            right: 16,
+            top: 20,
+            bottom: 20,
+            left: 20,
+            right: 20,
             background: { r: 255, g: 255, b: 255, alpha: 1 },
           })
           .png()
           .toFile(cropPath);
 
-        const { stdout: cropTsv } = await execFileAsync(
-          'tesseract',
-          [cropPath, 'stdout', '--psm', '7', '-l', 'eng', 'tsv'],
-          { maxBuffer: 5 * 1024 * 1024, timeout: 15_000 }
-        );
-        out[spec.id] = parseTsvToObservations(cropTsv, width + 32, height + 32);
+        const isPhoneCrop = spec.id.startsWith('phone');
+        const tessArgs = isPhoneCrop
+          ? [
+              cropPath,
+              'stdout',
+              '--psm',
+              '7',
+              '-l',
+              'eng',
+              '-c',
+              'tessedit_char_whitelist=0123456789',
+              'tsv',
+            ]
+          : [cropPath, 'stdout', '--psm', '7', '-l', 'eng', 'tsv'];
+
+        const { stdout: cropTsv } = await execFileAsync('tesseract', tessArgs, {
+          maxBuffer: 5 * 1024 * 1024,
+          timeout: 15_000,
+        });
+        out[spec.id] = parseTsvToObservations(cropTsv, width + 40, height + 40);
       }
       return out;
     };

@@ -38,9 +38,9 @@ struct OcrResponse: Codable {
     let crops: [String: [OcrObservation]]
 }
 
-func makeVisionRequest() -> VNRecognizeTextRequest {
+func makeVisionRequest(fastFallback: Bool = false) -> VNRecognizeTextRequest {
     let req = VNRecognizeTextRequest()
-    req.recognitionLevel = .accurate
+    req.recognitionLevel = fastFallback ? .fast : .accurate
     req.usesLanguageCorrection = false
     req.automaticallyDetectsLanguage = false
     req.recognitionLanguages = ["en-US"]
@@ -49,9 +49,15 @@ func makeVisionRequest() -> VNRecognizeTextRequest {
 }
 
 func extractObservations(from cgImage: CGImage) throws -> (observations: [OcrObservation], medianSkewDeg: Double) {
-    let req = makeVisionRequest()
+    var req = makeVisionRequest(fastFallback: false)
     let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-    try handler.perform([req])
+    do {
+        try handler.perform([req])
+    } catch {
+        // Fallback to .fast recognition if Neural Engine / E5RT fails transiently
+        req = makeVisionRequest(fastFallback: true)
+        try VNImageRequestHandler(cgImage: cgImage, options: [:]).perform([req])
+    }
     let results = req.results ?? []
     var out: [OcrObservation] = []
     var skewSamples: [Double] = []

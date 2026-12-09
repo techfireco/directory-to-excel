@@ -85,6 +85,15 @@ export function looksLikePhoneToken(raw: string): boolean {
   if (digits.length >= 6 && cleaned.length <= 15 && !/[A-Za-z]{3,}/.test(cleaned)) {
     return true;
   }
+  // Digit string heavily confused with digit-lookalike letters by Tesseract (e.g. 72B3BGOBH4)
+  if (
+    digits.length >= 4 &&
+    cleaned.length >= 8 &&
+    cleaned.length <= 13 &&
+    /^[0-9OSBZIGlATBH?]+$/i.test(cleaned)
+  ) {
+    return true;
+  }
   return false;
 }
 
