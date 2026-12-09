@@ -472,7 +472,8 @@ export async function parseDirectoryOcr(
   ocr: OcrResponse,
   imageId: string,
   imageName: string,
-  runCrops?: (crops: CropSpec[]) => Promise<Record<string, OcrObservation[]>>
+  runCrops?: (crops: CropSpec[]) => Promise<Record<string, OcrObservation[]>>,
+  debugLog?: string[]
 ): Promise<{
   entries: DirectoryEntry[];
   pageIdentifier: string | null;
@@ -512,6 +513,7 @@ export async function parseDirectoryOcr(
   }
 
   const layout = inferColumnLayout(dataRows);
+  debugLog?.push(`layout=${JSON.stringify(layout)}`);
   const prelimRows = dataRows.map((r) => assignRowColumns(r, layout));
 
   const minPhoneConf = ocr.phoneConfidenceThreshold ?? 0.72;
@@ -619,8 +621,10 @@ export async function parseDirectoryOcr(
     }
 
     if (cropSpecs.length > 0) {
+      debugLog?.push(`cropSpecs=${cropSpecs.length} firstPhone=${JSON.stringify(cropSpecs.find((c) => c.id.startsWith('phone')))}`);
       try {
         const cropResults = await runCrops(cropSpecs);
+        debugLog?.push(`phone1-0=${JSON.stringify(cropResults['phone1-0'] ?? null)} phone2-0=${JSON.stringify(cropResults['phone2-0'] ?? null)}`);
         for (let idx = 0; idx < prelimRows.length; idx++) {
           const pr = prelimRows[idx];
 
@@ -725,7 +729,8 @@ export async function parseDirectoryOcr(
             }
           }
         }
-      } catch {
+      } catch (err) {
+        debugLog?.push(`runCropsErr=${err instanceof Error ? err.message : String(err)}`);
         // Non-fatal: continue with Pass-1 results if targeted crop fails
       }
     }

@@ -185,11 +185,15 @@ app.post('/api/extract', upload.single('image'), async (req, res) => {
         return;
       }
       const local = await runLocalVisionOcr(tmpFile);
+      const debugLog: string[] = [];
       try {
         imageWidth = local.ocr.width;
         imageHeight = local.ocr.height;
-        parsed = await parseDirectoryOcr(local.ocr, imageId, imageName, local.runCrops);
+        parsed = await parseDirectoryOcr(local.ocr, imageId, imageName, local.runCrops, debugLog);
         engineUsed = local.engineLabel;
+        if (req.body?.debug === '1') {
+          warnings.push(...debugLog);
+        }
       } finally {
         await local.cleanup?.();
       }
