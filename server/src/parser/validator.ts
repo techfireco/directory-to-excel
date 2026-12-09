@@ -197,7 +197,13 @@ export function buildReviewNote(
  * - Falls back to uploaded filename when printed page identifier is absent
  */
 export function validateDirectoryEntry(
-  raw: Partial<DirectoryEntry> & { imageId: string; imageName: string; id: string },
+  raw: Partial<DirectoryEntry> & {
+    imageId: string;
+    imageName: string;
+    id: string;
+    phone1Confidence?: number;
+    phone2Confidence?: number;
+  },
   pageIdentifier: string | null,
   minPhoneConfidence = 0.72
 ): DirectoryEntry {
@@ -213,7 +219,8 @@ export function validateDirectoryEntry(
 
   let phone1 = '';
   if (p1Raw) {
-    const parsed1 = parsePhoneToken(p1Raw, raw.confidence ?? 1.0, minPhoneConfidence);
+    const p1Conf = raw.phone1Confidence ?? raw.confidence ?? 1.0;
+    const parsed1 = parsePhoneToken(p1Raw, p1Conf, minPhoneConfidence);
     phone1 = parsed1.phone;
     if (parsed1.unclear) unclearSet.add('phone1');
     if (parsed1.remainderText && !routeArea) {
@@ -223,7 +230,8 @@ export function validateDirectoryEntry(
 
   let phone2 = '';
   if (p2Raw) {
-    const parsed2 = parsePhoneToken(p2Raw, raw.confidence ?? 1.0, minPhoneConfidence);
+    const p2Conf = raw.phone2Confidence ?? raw.confidence ?? 1.0;
+    const parsed2 = parsePhoneToken(p2Raw, p2Conf, minPhoneConfidence);
     phone2 = parsed2.phone;
     if (parsed2.unclear) unclearSet.add('phone2');
     if (parsed2.remainderText) {

@@ -834,6 +834,8 @@ export async function parseDirectoryOcr(
           routeArea: unionBox(pr.routeTokens),
         },
         confidence: minConfidence,
+        phone1Confidence: pr.phone1Token?.confidence ?? 1.0,
+        phone2Confidence: pr.phone2Token?.confidence ?? 1.0,
       },
       pageIdentifier,
       minPhoneConf
