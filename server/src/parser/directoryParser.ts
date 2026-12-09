@@ -515,9 +515,9 @@ export async function parseDirectoryOcr(
       const pr = prelimRows[idx];
       const prevBot = idx > 0 ? prelimRows[idx - 1].row.yBot : 0;
       const nextTop = idx + 1 < prelimRows.length ? prelimRows[idx + 1].row.yTop : 1;
-      const safeTop = Math.max(pr.row.yTop - 0.0025, (prevBot + pr.row.yTop) / 2);
-      const safeBot = Math.min(pr.row.yBot + 0.0025, (pr.row.yBot + nextTop) / 2);
-      const h = Math.max(0.01, safeBot - safeTop);
+      const safeTop = Math.max(pr.row.yTop - 0.004, (prevBot + pr.row.yTop) / 2);
+      const safeBot = Math.min(pr.row.yBot + 0.004, (pr.row.yBot + nextTop) / 2);
+      const h = Math.max(0.012, safeBot - safeTop);
 
       // 1) Route crop only when route was a separate box with suspicious gap/clip or empty/low-confidence
       const routeStart = pr.routeTokens.length > 0 ? pr.routeTokens[0].x : 1.0;

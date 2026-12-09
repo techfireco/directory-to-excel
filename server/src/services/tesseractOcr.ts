@@ -206,7 +206,13 @@ export function suppressDotLeadersInGrayscale(
   return out;
 }
 
-function parseTsvToObservations(tsv: string, imgW: number, imgH: number): OcrObservation[] {
+function parseTsvToObservations(
+  tsv: string,
+  imgW: number,
+  imgH: number,
+  isCrop = false,
+  isPhoneCrop = false
+): OcrObservation[] {
   const lines = tsv.split(/\r?\n/);
   const words: TsvWord[] = [];
 
@@ -234,10 +240,18 @@ function parseTsvToObservations(tsv: string, imgW: number, imgH: number): OcrObs
       y: Math.max(0, top / imgH),
       w: Math.min(1, width / imgW),
       h: Math.min(1, height / imgH),
-      conf: confRaw >= 0 ? Math.min(1, confRaw / 100) : 0.5,
+      conf: confRaw >= 0 ? Math.min(1, confRaw / 100) : 0.4,
       text,
     });
   }
+
+  // Sort by vertical center then horizontal x so sparse-mode (--psm 11) words merge cleanly
+  words.sort((a, b) => {
+    const ay = a.y + a.h / 2;
+    const by = b.y + b.h / 2;
+    if (Math.abs(ay - by) > Math.max(0.006, Math.min(a.h, b.h) * 0.5)) return ay - by;
+    return a.x - b.x;
+  });
 
   const observations: OcrObservation[] = [];
   let current: TsvWord[] = [];
@@ -248,7 +262,9 @@ function parseTsvToObservations(tsv: string, imgW: number, imgH: number): OcrObs
     const yMin = Math.min(...current.map((w) => w.y));
     const xMax = Math.max(...current.map((w) => w.x + w.w));
     const yMax = Math.max(...current.map((w) => w.y + w.h));
-    const text = current.map((w) => w.text).join(' ');
+    const text = isPhoneCrop
+      ? current.map((w) => w.text).join('')
+      : current.map((w) => w.text).join(' ');
     const minConf = Math.min(...current.map((w) => w.conf));
     observations.push({
       text,
@@ -262,10 +278,12 @@ function parseTsvToObservations(tsv: string, imgW: number, imgH: number): OcrObs
   for (const w of words) {
     const prev = current[current.length - 1];
     if (prev) {
-      const sameLine =
-        prev.block === w.block && prev.par === w.par && prev.line === w.line;
+      const prevYMid = prev.y + prev.h / 2;
+      const wYMid = w.y + w.h / 2;
+      const sameRow = Math.abs(prevYMid - wYMid) <= Math.max(0.007, Math.min(prev.h, w.h) * 0.6);
       const gap = w.x - (prev.x + prev.w);
-      if (sameLine && gap >= -0.01 && gap <= 0.018) {
+      const maxGap = isCrop ? 0.5 : 0.016;
+      if (sameRow && gap >= -0.02 && gap <= maxGap) {
         current.push(w);
         continue;
       }
@@ -299,8 +317,8 @@ export async function runTesseractOcr(imagePath: string): Promise<{
     const origW = meta.width ?? 1000;
     const origH = meta.height ?? 1400;
 
-    const targetW = 3000;
-    const scale = Math.max(1, Math.min(4.0, targetW / origW));
+    const targetW = 2400;
+    const scale = Math.max(1, Math.min(3.2, targetW / origW));
     const scaledW = Math.round(origW * scale);
     const scaledH = Math.round(origH * scale);
 
@@ -325,7 +343,7 @@ export async function runTesseractOcr(imagePath: string): Promise<{
 
     const { stdout: tsvOut } = await execFileAsync(
       'tesseract',
-      [processedPath, 'stdout', '--psm', '6', '-l', 'eng', 'tsv'],
+      [processedPath, 'stdout', '--psm', '11', '-l', 'eng', 'tsv'],
       { maxBuffer: 25 * 1024 * 1024, timeout: 60_000 }
     );
 
@@ -372,7 +390,7 @@ export async function runTesseractOcr(imagePath: string): Promise<{
           maxBuffer: 5 * 1024 * 1024,
           timeout: 15_000,
         });
-        out[spec.id] = parseTsvToObservations(cropTsv, width + 40, height + 40);
+        out[spec.id] = parseTsvToObservations(cropTsv, width + 40, height + 40, true, isPhoneCrop);
       }
       return out;
     };
@@ -381,8 +399,8 @@ export async function runTesseractOcr(imagePath: string): Promise<{
       ocr: {
         width: origW,
         height: origH,
-        phoneConfidenceThreshold: 0.35,
-        textConfidenceThreshold: 0.55,
+        phoneConfidenceThreshold: 0.2,
+        textConfidenceThreshold: 0.35,
         observations,
         crops: {},
       },
