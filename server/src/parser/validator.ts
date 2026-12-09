@@ -149,7 +149,7 @@ export function parsePhoneToken(
 
   // Case 3: Digit run contaminated by unreadable glyphs (e.g. 9825?25041, 9825O22736, 98XX...)
   const digitCount = (trimmed.match(/\d/g) ?? []).length;
-  if (digitCount >= 5) {
+  if (digitCount >= 3) {
     return { phone: '', unclear: true, remainderText: '' };
   }
 

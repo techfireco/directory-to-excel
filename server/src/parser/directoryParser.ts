@@ -560,11 +560,11 @@ export async function parseDirectoryOcr(
         });
       }
 
-      // 2) Phone 1 re-crop if Pass 1 produced truncated/unclear phone OR missing phone1
+      // 2) Phone 1 re-crop if Pass 1 produced truncated/unclear/unparsed phone OR missing phone1
       if (pr.phone1Token) {
         const p1Check = parsePhoneToken(pr.phone1Token.text, pr.phone1Token.confidence, minPhoneConf);
-        if (p1Check.unclear) {
-          const px = Math.max(0.01, layout.phone1LeftBound - 0.005);
+        if (!p1Check.phone || p1Check.unclear) {
+          const px = Math.max(0.01, Math.min(pr.phone1Token.x - 0.015, layout.phone1LeftBound - 0.005));
           const pw = Math.min(0.22, (layout.hasPhone2Column ? layout.phoneSplitX : layout.phone2RightBound) - px);
           if (pw > 0.04) {
             cropSpecs.push({ id: `phone1-${idx}`, x: px, y: safeTop, w: pw, h });
@@ -578,12 +578,12 @@ export async function parseDirectoryOcr(
         }
       }
 
-      // 3) Phone 2 re-crop if Pass 1 produced truncated/unclear phone2 OR missing on a 2-phone layout
+      // 3) Phone 2 re-crop if Pass 1 produced truncated/unclear/unparsed phone2 OR missing on a 2-phone layout
       if (pr.phone2Token) {
         const p2Check = parsePhoneToken(pr.phone2Token.text, pr.phone2Token.confidence, minPhoneConf);
-        if (p2Check.unclear) {
-          const px = Math.max(0.01, pr.phone2Token.x - 0.02);
-          const pw = Math.min(0.22, pr.phone2Token.w + 0.04);
+        if (!p2Check.phone || p2Check.unclear) {
+          const px = Math.max(0.01, Math.min(pr.phone2Token.x - 0.02, layout.phoneSplitX + 0.004));
+          const pw = Math.max(0.08, Math.min(0.22, layout.phone2RightBound - px + 0.015));
           cropSpecs.push({ id: `phone2-${idx}`, x: px, y: safeTop, w: pw, h });
         }
       } else if (layout.hasPhone2Column) {
@@ -621,10 +621,14 @@ export async function parseDirectoryOcr(
     }
 
     if (cropSpecs.length > 0) {
-      debugLog?.push(`cropSpecs=${cropSpecs.length} firstPhone=${JSON.stringify(cropSpecs.find((c) => c.id.startsWith('phone')))}`);
+      debugLog?.push(
+        `row0_p1=${prelimRows[0]?.phone1Token?.text}@${prelimRows[0]?.phone1Token?.confidence} row0_p2=${prelimRows[0]?.phone2Token?.text}@${prelimRows[0]?.phone2Token?.confidence} cropSpecs=${cropSpecs.length}`
+      );
       try {
         const cropResults = await runCrops(cropSpecs);
-        debugLog?.push(`phone1-0=${JSON.stringify(cropResults['phone1-0'] ?? null)} phone2-0=${JSON.stringify(cropResults['phone2-0'] ?? null)}`);
+        debugLog?.push(
+          `phone1-0=${JSON.stringify(cropResults['phone1-0'] ?? null)} phone2-0=${JSON.stringify(cropResults['phone2-0'] ?? null)}`
+        );
         for (let idx = 0; idx < prelimRows.length; idx++) {
           const pr = prelimRows[idx];
 
