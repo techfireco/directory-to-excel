@@ -322,12 +322,13 @@ export async function runTesseractOcr(imagePath: string): Promise<{
     const scaledW = Math.round(origW * scale);
     const scaledH = Math.round(origH * scale);
 
-    // Upscale and gently normalize contrast without harsh sharpening halos on italic small-caps
+    // Upscale and enhance contrast before dot-leader suppression (no harsh sharpen haloing)
     const { data: grayBuf, info } = await sharp(imagePath)
       .rotate()
       .resize(scaledW, scaledH, { kernel: 'lanczos3' })
       .grayscale()
       .normalise()
+      .linear(1.25, -20)
       .raw()
       .toBuffer({ resolveWithObject: true });
 
