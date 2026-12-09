@@ -765,15 +765,20 @@ export async function parseDirectoryOcr(
     const checkField = (tokens: Token[], field: UnclearFieldKey, cleaned: string) => {
       const hasRawSuspicion = tokens.some((t) => hasSuspiciousText(t.rawText));
       const hasDoubleU = /\b[A-Z]*UU[A-Z]*\b/.test(cleaned);
-      const isCleanUppercase = /^[A-Z0-9\s.,&()/+-]{2,}$/.test(cleaned);
-      const hasUnexpectedLower = isMostlyAllCapsPage && /[a-z]/.test(cleaned);
-      const isVeryLowConfNonClean = tokens.some((t) => t.confidence < minTextConf) && !isCleanUppercase;
+      // Small-caps directory text often comes back from OCR as clean Title Case (e.g. "Poona", "Gujarat").
+      // Accept clean uppercase or Title Case unless mid-word case switches (e.g. "NaGPuR", "CouRT") or all-lowercase words appear.
+      const hasGlitchyMixedCase =
+        isMostlyAllCapsPage && (/[a-z][A-Z]/.test(cleaned) || /\b[a-z]{2,}\b/.test(cleaned));
+      const isCleanPrintedText =
+        /^[A-Za-z0-9\s.,&()/+-]{2,}$/.test(cleaned) && !hasGlitchyMixedCase;
+      const isVeryLowConfNonClean =
+        tokens.some((t) => t.confidence < minTextConf) && !isCleanPrintedText;
       if (
         isVeryLowConfNonClean ||
         hasSuspiciousText(cleaned) ||
         hasRawSuspicion ||
         hasDoubleU ||
-        hasUnexpectedLower
+        hasGlitchyMixedCase
       ) {
         unclearFields.push(field);
       }

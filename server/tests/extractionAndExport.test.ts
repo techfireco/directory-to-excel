@@ -35,6 +35,50 @@ test('parsePhoneToken preserves leading zeroes, splits stuck route text, and nev
   const truncated = parsePhoneToken('9825325', 0.95);
   assert.equal(truncated.phone, '');
   assert.equal(truncated.unclear, true);
+
+  const non91TwelveDigits = parsePhoneToken('937764589874', 0.95);
+  assert.equal(non91TwelveDigits.phone, '');
+  assert.equal(non91TwelveDigits.unclear, true);
+
+  const valid91TwelveDigits = parsePhoneToken('919879545898', 0.95);
+  assert.equal(valid91TwelveDigits.phone, '919879545898');
+  assert.equal(valid91TwelveDigits.unclear, false);
+});
+
+test('parseDirectoryOcr accepts clean Title-Case small-caps without false review flags while flagging mixed-case glitches', async () => {
+  const ocr = {
+    width: 1000,
+    height: 1000,
+    textConfidenceThreshold: 0.15,
+    phoneConfidenceThreshold: 0.2,
+    observations: [
+      { text: 'SARKAR ROADWAYS', confidence: 0.9, box: { x: 0.03, y: 0.1, w: 0.2, h: 0.015 } },
+      { text: 'ASLALI', confidence: 0.85, box: { x: 0.34, y: 0.1, w: 0.05, h: 0.015 } },
+      { text: '9558083907', confidence: 0.95, box: { x: 0.42, y: 0.1, w: 0.1, h: 0.015 } },
+      { text: '9227083907', confidence: 0.95, box: { x: 0.55, y: 0.1, w: 0.1, h: 0.015 } },
+      { text: 'Poona, Gujarat & Bangalore', confidence: 0.1, box: { x: 0.68, y: 0.1, w: 0.25, h: 0.015 } },
+
+      { text: 'SHIVAM ROADWAYS', confidence: 0.9, box: { x: 0.03, y: 0.14, w: 0.2, h: 0.015 } },
+      { text: 'NAROL', confidence: 0.9, box: { x: 0.34, y: 0.14, w: 0.05, h: 0.015 } },
+      { text: '9158517629', confidence: 0.95, box: { x: 0.42, y: 0.14, w: 0.1, h: 0.015 } },
+      { text: '9265210899', confidence: 0.95, box: { x: 0.55, y: 0.14, w: 0.1, h: 0.015 } },
+      { text: 'MAHARASHTRA & SOUTH INDIA', confidence: 0.85, box: { x: 0.68, y: 0.14, w: 0.25, h: 0.015 } },
+
+      { text: 'SHUBH ROADLINES', confidence: 0.9, box: { x: 0.03, y: 0.18, w: 0.2, h: 0.015 } },
+      { text: 'NAROL', confidence: 0.9, box: { x: 0.34, y: 0.18, w: 0.05, h: 0.015 } },
+      { text: '9327088855', confidence: 0.95, box: { x: 0.42, y: 0.18, w: 0.1, h: 0.015 } },
+      { text: '8866444467', confidence: 0.95, box: { x: 0.55, y: 0.18, w: 0.1, h: 0.015 } },
+      { text: 'NaGPuR & RAIPUR', confidence: 0.85, box: { x: 0.68, y: 0.18, w: 0.2, h: 0.015 } },
+    ],
+  };
+
+  const parsed = await parseDirectoryOcr(ocr, 'img-tc', 'test.png');
+  assert.equal(parsed.entries.length, 3);
+  assert.deepEqual(parsed.entries[0].unclearFields, []);
+  assert.equal(parsed.entries[0].reviewNote, '');
+  assert.equal(parsed.entries[0].routeArea, 'Poona, Gujarat & Bangalore');
+  assert.deepEqual(parsed.entries[1].unclearFields, []);
+  assert.ok(parsed.entries[2].unclearFields.includes('routeArea'));
 });
 
 test('validateDirectoryEntry uses filename fallback when page identifier is absent and flags unreadable Phone 2', () => {

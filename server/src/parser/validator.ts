@@ -158,8 +158,13 @@ export function parsePhoneToken(
 
 function isValidDigitLength(digitsOnly: string): boolean {
   // Indian mobile: 10 digits (typically starts 6-9, or general 10-digit),
-  // Landline with STD code: 10-11 digits (with leading 0), or 8-digit local landline, or 12 with 91
-  return digitsOnly.length === 10 || digitsOnly.length === 11 || digitsOnly.length === 8 || digitsOnly.length === 12;
+  // Landline with STD code: 10-11 digits (with leading 0), 8-digit local landline, or 12 digits with country code 91
+  return (
+    digitsOnly.length === 10 ||
+    digitsOnly.length === 11 ||
+    digitsOnly.length === 8 ||
+    (digitsOnly.length === 12 && digitsOnly.startsWith('91'))
+  );
 }
 
 /**
