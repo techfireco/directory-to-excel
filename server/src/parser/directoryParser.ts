@@ -750,11 +750,12 @@ export async function parseDirectoryOcr(
     }
   }
 
-  const upperRowCount = prelimRows.filter((r) => {
-    const t = r.companyTokens.map((x) => x.text).join(' ').replace(/[^A-Za-z]/g, '');
-    return t.length >= 4 && t === t.toUpperCase();
-  }).length;
-  const isMostlyAllCapsPage = prelimRows.length > 0 && upperRowCount / prelimRows.length >= 0.65;
+  // Check whether this directory page uses predominantly ALL-CAPS printing across letter characters
+  const companyLetters = prelimRows
+    .map((r) => r.companyTokens.map((x) => x.text).join('').replace(/[^A-Za-z]/g, ''))
+    .join('');
+  const upperLetters = companyLetters.replace(/[^A-Z]/g, '').length;
+  const isMostlyAllCapsPage = companyLetters.length >= 20 && upperLetters / companyLetters.length >= 0.7;
 
   const entries: DirectoryEntry[] = prelimRows.map((pr, idx) => {
     const companyRaw = pr.companyTokens.map((t) => t.text).join(' ');
@@ -766,11 +767,16 @@ export async function parseDirectoryOcr(
       const hasRawSuspicion = tokens.some((t) => hasSuspiciousText(t.rawText));
       const hasDoubleU = /\b[A-Z]*UU[A-Z]*\b/.test(cleaned);
       // Small-caps directory text often comes back from OCR as clean Title Case (e.g. "Poona", "Gujarat").
-      // Accept clean uppercase or Title Case unless mid-word case switches (e.g. "NaGPuR", "CouRT") or all-lowercase words appear.
-      const hasGlitchyMixedCase =
-        isMostlyAllCapsPage && (/[a-z][A-Z]/.test(cleaned) || /\b[a-z]{2,}\b/.test(cleaned));
+      // Flag mid-word case switches ("SiGMA", "NaGPuR", "CouRT"), digit-letter collisions ("4wiwadu"),
+      // leaked phone runs in text columns, or non-alphabetic fragments (e.g. "0" instead of "NAROL").
+      const hasDigitOrCaseGlitch =
+        /[a-z][A-Z]/.test(cleaned) ||
+        /[0-9][a-z]|[a-z][0-9]/.test(cleaned) ||
+        /\d{7,}/.test(cleaned) ||
+        (cleaned.length > 0 && !/[A-Za-z]{2,}/.test(cleaned)) ||
+        (isMostlyAllCapsPage && /\b[a-z]{2,}\b/.test(cleaned));
       const isCleanPrintedText =
-        /^[A-Za-z0-9\s.,&()/+-]{2,}$/.test(cleaned) && !hasGlitchyMixedCase;
+        /^[A-Za-z0-9\s.,&()/+-]{2,}$/.test(cleaned) && !hasDigitOrCaseGlitch;
       const isVeryLowConfNonClean =
         tokens.some((t) => t.confidence < minTextConf) && !isCleanPrintedText;
       if (
@@ -778,7 +784,7 @@ export async function parseDirectoryOcr(
         hasSuspiciousText(cleaned) ||
         hasRawSuspicion ||
         hasDoubleU ||
-        hasGlitchyMixedCase
+        hasDigitOrCaseGlitch
       ) {
         unclearFields.push(field);
       }

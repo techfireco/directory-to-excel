@@ -65,10 +65,10 @@ test('parseDirectoryOcr accepts clean Title-Case small-caps without false review
       { text: 'MAHARASHTRA & SOUTH INDIA', confidence: 0.85, box: { x: 0.68, y: 0.14, w: 0.25, h: 0.015 } },
 
       { text: 'SHUBH ROADLINES', confidence: 0.9, box: { x: 0.03, y: 0.18, w: 0.2, h: 0.015 } },
-      { text: 'NAROL', confidence: 0.9, box: { x: 0.34, y: 0.18, w: 0.05, h: 0.015 } },
+      { text: '0', confidence: 0.9, box: { x: 0.34, y: 0.18, w: 0.05, h: 0.015 } },
       { text: '9327088855', confidence: 0.95, box: { x: 0.42, y: 0.18, w: 0.1, h: 0.015 } },
       { text: '8866444467', confidence: 0.95, box: { x: 0.55, y: 0.18, w: 0.1, h: 0.015 } },
-      { text: 'NaGPuR & RAIPUR', confidence: 0.85, box: { x: 0.68, y: 0.18, w: 0.2, h: 0.015 } },
+      { text: '93776458987 4wiwadu', confidence: 0.85, box: { x: 0.68, y: 0.18, w: 0.2, h: 0.015 } },
     ],
   };
 
@@ -78,6 +78,7 @@ test('parseDirectoryOcr accepts clean Title-Case small-caps without false review
   assert.equal(parsed.entries[0].reviewNote, '');
   assert.equal(parsed.entries[0].routeArea, 'Poona, Gujarat & Bangalore');
   assert.deepEqual(parsed.entries[1].unclearFields, []);
+  assert.ok(parsed.entries[2].unclearFields.includes('officeLocation'));
   assert.ok(parsed.entries[2].unclearFields.includes('routeArea'));
 });
 
