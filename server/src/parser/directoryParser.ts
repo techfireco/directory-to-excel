@@ -272,15 +272,21 @@ function isLikelyHeadingRow(row: RowCluster, idx: number, totalRows: number): bo
   return false;
 }
 
+function isDividerNoiseRow(row: RowCluster): boolean {
+  if (row.tokens.some((t) => t.isPhone)) return false;
+  const rawJoined = row.tokens.map((t) => t.text).join(' ');
+  const cleaned = cleanDirectoryText(rawJoined);
+  const alnum = cleaned.replace(/[^A-Za-z0-9]/g, '');
+  if (!cleaned || alnum.length <= 2) return true;
+  if (/[—_$]{2,}/.test(rawJoined) && alnum.length <= 4) return true;
+  return false;
+}
+
 function isLikelyFooterRow(row: RowCluster, idx: number, totalRows: number): boolean {
   const hasPhone = row.tokens.some((t) => t.isPhone);
   if (hasPhone) return false;
   const fullText = cleanDirectoryText(row.tokens.map((t) => t.text).join(' '));
   if (!fullText) return true;
-
-  // Drop horizontal divider/noise lines (e.g. "ee ——-—-—-") near page edges
-  const alnum = fullText.replace(/[^A-Za-z0-9]/g, '');
-  if (alnum.length <= 4 && (row.yMid > 0.90 || row.yMid < 0.08)) return true;
 
   const isNearBottom = row.yMid > 0.88 || idx >= totalRows - 2;
   if (!isNearBottom) return false;
@@ -481,6 +487,9 @@ export async function parseDirectoryOcr(
 
   for (let i = 0; i < allRows.length; i++) {
     const row = allRows[i];
+    if (isDividerNoiseRow(row)) {
+      continue;
+    }
     const joined = cleanDirectoryText(row.tokens.map((t) => t.text).join(' '));
 
     if (i <= 2 && isPageIdentifierText(joined) && !row.tokens.some((t) => t.isPhone)) {

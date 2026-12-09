@@ -352,26 +352,39 @@ export async function runTesseractOcr(imagePath: string): Promise<{
     const runCrops = async (crops: CropSpec[]): Promise<Record<string, OcrObservation[]>> => {
       if (crops.length === 0) return {};
       const out: Record<string, OcrObservation[]> = {};
-      for (const spec of crops) {
+
+      const processOneCrop = async (spec: CropSpec) => {
         const left = Math.max(0, Math.min(info.width - 4, Math.floor(spec.x * info.width)));
         const top = Math.max(0, Math.min(info.height - 4, Math.floor(spec.y * info.height)));
         const width = Math.max(4, Math.min(info.width - left, Math.ceil(spec.w * info.width)));
         const height = Math.max(4, Math.min(info.height - top, Math.ceil(spec.h * info.height)));
         const cropPath = path.join(tmpDir, `crop-${spec.id.replace(/[^a-zA-Z0-9_-]/g, '_')}.png`);
 
-        await sharp(processedPath)
+        const isPhoneCrop = spec.id.startsWith('phone');
+        const zoom = isPhoneCrop ? 2 : 1;
+        const pad = 24;
+        const outW = width * zoom + pad * 2;
+        const outH = height * zoom + pad * 2;
+
+        let pipeline = sharp(processedPath)
           .extract({ left, top, width, height })
+          .resize(width * zoom, height * zoom, { kernel: 'lanczos3' });
+
+        if (isPhoneCrop) {
+          pipeline = pipeline.threshold(180);
+        }
+
+        await pipeline
           .extend({
-            top: 20,
-            bottom: 20,
-            left: 20,
-            right: 20,
+            top: pad,
+            bottom: pad,
+            left: pad,
+            right: pad,
             background: { r: 255, g: 255, b: 255, alpha: 1 },
           })
           .png()
           .toFile(cropPath);
 
-        const isPhoneCrop = spec.id.startsWith('phone');
         const tessArgs = isPhoneCrop
           ? [
               cropPath,
@@ -386,11 +399,37 @@ export async function runTesseractOcr(imagePath: string): Promise<{
             ]
           : [cropPath, 'stdout', '--psm', '7', '-l', 'eng', 'tsv'];
 
-        const { stdout: cropTsv } = await execFileAsync('tesseract', tessArgs, {
+        let { stdout: cropTsv } = await execFileAsync('tesseract', tessArgs, {
           maxBuffer: 5 * 1024 * 1024,
           timeout: 15_000,
         });
-        out[spec.id] = parseTsvToObservations(cropTsv, width + 40, height + 40, true, isPhoneCrop);
+        let parsed = parseTsvToObservations(cropTsv, outW, outH, true, isPhoneCrop);
+
+        if (isPhoneCrop && parsed.length === 0) {
+          const fallbackArgs = [
+            cropPath,
+            'stdout',
+            '--psm',
+            '6',
+            '-l',
+            'eng',
+            '-c',
+            'tessedit_char_whitelist=0123456789',
+            'tsv',
+          ];
+          const res2 = await execFileAsync('tesseract', fallbackArgs, {
+            maxBuffer: 5 * 1024 * 1024,
+            timeout: 15_000,
+          });
+          parsed = parseTsvToObservations(res2.stdout, outW, outH, true, isPhoneCrop);
+        }
+
+        out[spec.id] = parsed;
+      };
+
+      const concurrency = 4;
+      for (let i = 0; i < crops.length; i += concurrency) {
+        await Promise.all(crops.slice(i, i + concurrency).map(processOneCrop));
       }
       return out;
     };
